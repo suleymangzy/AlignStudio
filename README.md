@@ -18,6 +18,7 @@ Uygulama `http://127.0.0.1:8000` adresinde açılır.
 - Tüm `from_pretrained` çağrıları `local_files_only=True` kullanır.
 - Adaptörler `./checkpoints` ve `../gp-sft-alignment/outputs/checkpoints` altından otomatik bulunur.
 - `seed=42`, maksimum yeni token 512'dedir.
+- Karşılaştırma tek model üzerinde sırayla çalışır; canlı KL, üretilen token bağlamlarında ilgili IFD veya GP SFT adaptörüne göre hesaplanır.
 - Araştırma verileri mevcut tez çıktılarından alınmıştır; canlı hakem takası yapılmaz.
 
 ## DPO tercih dışa aktarımı

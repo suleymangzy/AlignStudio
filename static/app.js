@@ -1,4 +1,4 @@
-const state = { benchmark: null, outputs: { A: "", B: "" }, models: { A: "", B: "" }, charts: {} };
+const state = { benchmark: null, outputs: { A: "", B: "" }, models: { A: "", B: "" }, completed: { A: false, B: false }, comparison: null, charts: {} };
 
 async function api(path, options) {
   const res = await fetch(path, options);
@@ -41,14 +41,17 @@ async function init() {
     gpu.textContent = status.cuda ? "CUDA hazır" : "CPU modu";
     document.getElementById("gpu-bar").style.width = `${Math.min(status.vram_reserved_gb / 8 * 100, 100)}%`;
 
-    const names = Object.keys(status.adapters).filter(name => status.adapters[name]);
-    const all = [...new Set([...names, "Model_SFT-GP-Top1k", "Model_SFT-Rand1k"])];
+    const all = Object.keys(status.adapters);
     for (const id of ["model-a", "model-b"]) {
       const select = document.getElementById(id);
-      all.forEach(name => select.add(new Option(name.replace("Model_", ""), name)));
+      all.forEach(name => {
+        const option = new Option(name.replace("Model_", "") + (status.adapters[name] ? "" : " — bulunamadı"), name);
+        option.disabled = !status.adapters[name];
+        select.add(option);
+      });
     }
-    document.getElementById("model-a").value = all.includes("Model_SFT-GP-Strat1k") ? "Model_SFT-GP-Strat1k" : all[0];
-    document.getElementById("model-b").value = all.includes("Model_GP-DPO") ? "Model_GP-DPO" : all.at(-1);
+    if (status.adapters["Model_SFT-GP-Strat1k"]) document.getElementById("model-a").value = "Model_SFT-GP-Strat1k";
+    if (status.adapters["Model_GP-DPO"]) document.getElementById("model-b").value = "Model_GP-DPO";
     document.getElementById("label-a").textContent = document.getElementById("model-a").value;
     document.getElementById("label-b").textContent = document.getElementById("model-b").value;
   } catch (err) {
@@ -69,6 +72,9 @@ async function streamCompare() {
   const modelA = document.getElementById("model-a").value;
   const modelB = document.getElementById("model-b").value;
   state.models = { A: modelA, B: modelB };
+  state.comparison = { prompt, profile: document.getElementById("profile").value };
+  state.completed = { A: false, B: false };
+  document.querySelectorAll(".vote-btn").forEach(button => button.classList.remove("selected"));
   document.getElementById("label-a").textContent = modelA;
   document.getElementById("label-b").textContent = modelB;
   state.outputs = { A: "", B: "" };
@@ -77,15 +83,17 @@ async function streamCompare() {
   document.getElementById("send-btn").disabled = true;
   document.getElementById("compare-btn").disabled = true;
 
+  try {
   const res = await fetch("/api/compare", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       prompt, model_a: modelA, model_b: modelB,
-      profile: document.getElementById("profile").value,
+      profile: state.comparison.profile,
       max_new_tokens: 512, temperature: 0.7, seed: 42
     })
   });
+  if (!res.ok || !res.body) throw new Error(`Sunucu hatası: HTTP ${res.status}`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -103,18 +111,24 @@ async function streamCompare() {
       } else if (payload.type === "token" && payload.side) {
         setStreaming(payload.side, state.outputs[payload.side] + payload.text);
       } else if (payload.type === "done" && payload.side) {
+        state.completed[payload.side] = true;
         const eos = payload.eos ? "EOS ✓" : "uzunluk sınırı";
         const kl = payload.kl_mean == null ? "" : ` · D_KL ${payload.kl_mean.toExponential(3)}`;
-        document.getElementById(`telemetry-${payload.side.toLowerCase()}`).textContent = `${eos} · ~${payload.tokens} token${kl}`;
+        document.getElementById(`telemetry-${payload.side.toLowerCase()}`).textContent = `${eos} · ${payload.tokens} token${kl}`;
+        if (payload.kl_error) toast(`KL hesaplanamadı: ${payload.kl_error}`);
       } else if (payload.type === "error") {
         const side = payload.side || "A";
-        setStreaming(side, `Durum: ${payload.message}`);
+        document.getElementById(`output-${side.toLowerCase()}`).textContent = `Durum: ${payload.message}`;
         toast(payload.message);
       }
     }
   }
+  } catch (err) {
+    toast(`Karşılaştırma başarısız: ${err.message}`);
+  } finally {
   document.getElementById("send-btn").disabled = false;
   document.getElementById("compare-btn").disabled = false;
+  }
 }
 
 document.getElementById("send-btn").addEventListener("click", streamCompare);
@@ -122,17 +136,16 @@ document.getElementById("compare-btn").addEventListener("click", streamCompare);
 document.getElementById("prompt").addEventListener("input", e => document.getElementById("char-count").textContent = `${e.target.value.length} karakter`);
 
 document.querySelectorAll(".vote-btn").forEach(button => button.addEventListener("click", async () => {
-  const prompt = document.getElementById("prompt").value.trim();
-  if (!prompt || (!state.outputs.A && !state.outputs.B)) return toast("Önce iki yanıtı oluşturun.");
+  if (!state.comparison || !state.completed.A || !state.completed.B || !state.outputs.A.trim() || !state.outputs.B.trim()) return toast("Önce iki yanıtın da tamamlanmasını bekleyin.");
   const side = button.dataset.side;
   const chosen = state.outputs[side];
   const rejected = state.outputs[side === "A" ? "B" : "A"];
   const res = await fetch("/api/preferences", {
     method: "POST", headers: {"Content-Type":"application/json"},
     body: JSON.stringify({
-      prompt, chosen, rejected,
+      prompt: state.comparison.prompt, chosen, rejected,
       model_a: state.models.A, model_b: state.models.B,
-      profile: document.getElementById("profile").value
+      profile: state.comparison.profile
     })
   });
   const data = await res.json();

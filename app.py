@@ -64,7 +64,7 @@ async def benchmark():
 @app.post("/api/generate")
 async def generate(req: GenerateRequest):
     async def event_stream():
-        yield 'data: {"type":"start","seed":42}\n\n'
+        yield f"data: {json.dumps({'type': 'start', 'seed': req.seed})}\n\n"
         try:
             async for payload in model_engine.generate_stream(
                 prompt=req.prompt,
@@ -84,9 +84,9 @@ async def generate(req: GenerateRequest):
 @app.post("/api/compare")
 async def compare(req: GenerateRequest):
     async def event_stream():
-        yield 'data: {"type":"start","seed":42}\n\n'
-        try:
-            async for side in ("A", "B"):
+        yield f"data: {json.dumps({'type': 'start', 'seed': req.seed})}\n\n"
+        for side in ("A", "B"):
+            try:
                 adapter = req.model_a if side == "A" else req.model_b
                 yield f"data: {json.dumps({'type':'side','side':side,'model':adapter})}\n\n"
                 async for payload in model_engine.generate_stream(
@@ -99,8 +99,10 @@ async def compare(req: GenerateRequest):
                 ):
                     payload["side"] = side
                     yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-        except Exception as exc:
-            yield f"data: {json.dumps({'type':'error','message':str(exc)}, ensure_ascii=False)}\n\n"
+                    if payload["type"] == "error":
+                        break
+            except Exception as exc:
+                yield f"data: {json.dumps({'type':'error','side':side,'message':str(exc)}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
