@@ -1,44 +1,41 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+import json
+import logging
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from pathlib import Path
-import json
-import asyncio
+from pydantic import BaseModel, Field, field_validator
 
-from src.config import CONFIG, discover_adapters
+from src.config import SEED
 from src.model_engine import model_engine
-from src.preferences import preference_store
-from src.benchmark_data import benchmark_payload
 
 BASE_DIR = Path(__file__).resolve().parent
-app = FastAPI(title="AlignStudio", version="1.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+logger = logging.getLogger(__name__)
+app = FastAPI(title="AlignStudio", version="2.0")
+
+ModelName = Literal[
+    "Model_IFD-GRPO", "Model_IFD-DPO", "Model_IFD-RDPO",
+    "Model_GP-GRPO", "Model_GP-DPO", "Model_GP-RDPO",
+]
 
 
-class GenerateRequest(BaseModel):
-    prompt: str
-    model_a: str = "Model_SFT-GP-Strat1k"
-    model_b: str = "Model_GP-DPO"
-    profile: str = "concise"
-    max_new_tokens: int = 512
-    temperature: float = 0.7
-    seed: int = 42
+class CompareRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    model_a: ModelName
+    model_b: ModelName
+
+    @field_validator("prompt")
+    @classmethod
+    def prompt_not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("Prompt boş olamaz.")
+        return value
 
 
-class VoteRequest(BaseModel):
-    prompt: str
-    chosen: str
-    rejected: str
-    model_a: str | None = None
-    model_b: str | None = None
-    profile: str | None = None
+def sse(payload):
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 @app.get("/api/status")
@@ -46,87 +43,29 @@ async def status():
     return model_engine.status()
 
 
-@app.get("/api/config")
-async def config():
-    return CONFIG
-
-
-@app.get("/api/adapters")
-async def adapters():
-    return {"adapters": discover_adapters()}
-
-
-@app.get("/api/benchmark")
-async def benchmark():
-    return benchmark_payload()
-
-
-@app.post("/api/generate")
-async def generate(req: GenerateRequest):
-    async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'seed': req.seed})}\n\n"
-        try:
-            async for payload in model_engine.generate_stream(
-                prompt=req.prompt,
-                adapter_name=req.model_a,
-                profile=req.profile,
-                max_new_tokens=req.max_new_tokens,
-                temperature=req.temperature,
-                seed=req.seed,
-            ):
-                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-        except Exception as exc:
-            yield f"data: {json.dumps({'type':'error','message':str(exc)}, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
-
-
 @app.post("/api/compare")
-async def compare(req: GenerateRequest):
+async def compare(req: CompareRequest):
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'seed': req.seed})}\n\n"
-        for side in ("A", "B"):
+        yield sse({"type": "start", "seed": SEED})
+        for side, adapter in (("A", req.model_a), ("B", req.model_b)):
+            yield sse({"type": "side", "side": side, "model": adapter})
             try:
-                adapter = req.model_a if side == "A" else req.model_b
-                yield f"data: {json.dumps({'type':'side','side':side,'model':adapter})}\n\n"
-                async for payload in model_engine.generate_stream(
-                    prompt=req.prompt,
-                    adapter_name=adapter,
-                    profile=req.profile,
-                    max_new_tokens=req.max_new_tokens,
-                    temperature=req.temperature,
-                    seed=req.seed,
-                ):
-                    payload["side"] = side
-                    yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                    if payload["type"] == "error":
-                        break
+                async for payload in model_engine.generate_stream(req.prompt, adapter):
+                    yield sse({**payload, "side": side})
             except Exception as exc:
-                yield f"data: {json.dumps({'type':'error','side':side,'message':str(exc)}, ensure_ascii=False)}\n\n"
+                logger.exception("Model üretimi başarısız: %s", adapter)
+                yield sse({
+                    "type": "error",
+                    "side": side,
+                    "message": f"{adapter} için üretim başarısız: {exc}",
+                })
+                return
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
-
-
-@app.post("/api/preferences")
-async def add_preference(req: VoteRequest):
-    return preference_store.add(req.model_dump())
-
-
-@app.get("/api/preferences")
-async def preference_summary():
-    return preference_store.summary()
-
-
-@app.get("/api/preferences/export/jsonl")
-async def export_jsonl():
-    path = preference_store.export_jsonl()
-    return FileResponse(path, media_type="application/x-ndjson", filename="alignstudio_preferences.jsonl")
-
-
-@app.get("/api/preferences/export/markdown")
-async def export_markdown():
-    path = preference_store.export_markdown()
-    return FileResponse(path, media_type="text/markdown", filename="alignstudio_session.md")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
@@ -134,9 +73,10 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 @app.get("/")
 async def index():
-    return FileResponse(BASE_DIR / "static" / "index.html")
+    return FileResponse(BASE_DIR / "static" / "index.html", headers={"Cache-Control": "no-store"})
 
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=False)

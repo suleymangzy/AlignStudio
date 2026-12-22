@@ -2,115 +2,128 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>AlignStudio — Akademik Hizalama Asistanı</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>AlignStudio — Model Karşılaştırma Laboratuvarı</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css">
+  <script id="chart-lib" async src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script defer src="/static/app.js"></script>
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-mark">A</div>
-        <div><strong>AlignStudio</strong><span>Academic Lab</span></div>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="AlignStudio ana sayfa">
+        <span class="brand-icon" aria-hidden="true">A<span>.</span></span>
+        <span><strong>AlignStudio</strong><small>ALIGNMENT LAB</small></span>
+      </a>
+      <div class="topbar-right">
+        <span class="status-pill"><span id="status-dot" class="status-dot"></span><span id="system-status">Kontrol ediliyor</span></span>
+        <span class="local-label">YEREL DENEY ORTAMI</span>
       </div>
-      <nav>
-        <button class="nav-item active" data-view="studio"><span>◫</span>Canlı Laboratuvar</button>
-        <button class="nav-item" data-view="research"><span>⌁</span>Araştırma Paneli</button>
-        <button class="nav-item" data-view="preferences"><span>◎</span>Tercihler & DPO</button>
-      </nav>
-      <div class="sidebar-footer">
-        <div class="gpu-row"><span>GPU durumu</span><b id="gpu-status">Kontrol ediliyor</b></div>
-        <div class="gpu-bar"><i id="gpu-bar"></i></div>
-        <button id="theme-toggle" class="theme-toggle">◐ Temayı değiştir</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="intro">
+      <div>
+        <div class="eyebrow"><span class="eyebrow-line"></span> MODEL KARŞILAŞTIRMA LABORATUVARI</div>
+        <h1>İki model. <span>Tek soru.</span></h1>
+        <p>Hizalanmış modelleri aynı görevde karşılaştırın; ölçün, değerlendirin, kendi sonucunuzu oluşturun.</p>
       </div>
-    </aside>
+      <div class="experiment-tag"><span>QWEN 2.5</span><strong>3B</strong><small>4-bit NF4 · Yerel</small></div>
+    </div>
 
-    <main>
-      <header class="topbar">
-        <div>
-          <span class="eyebrow">Qwen2.5-3B · Yerel Çıkarım</span>
-          <h1 id="view-title">Canlı Deney Laboratuvarı</h1>
-        </div>
-        <div class="top-actions">
-          <span class="seed-chip">SEED <b>42</b></span>
-          <button id="export-session" class="icon-btn">Raporu dışa aktar</button>
-        </div>
-      </header>
+    <ol class="steps" aria-label="Karşılaştırma adımları">
+      <li id="step-setup" class="active"><span>01</span><div><strong>Deneyi hazırla</strong><small>Modeller ve görev</small></div></li>
+      <li id="step-measure"><span>02</span><div><strong>Yanıtları ölç</strong><small>Canlı karşılaştırma</small></div></li>
+      <li id="step-evaluate"><span>03</span><div><strong>Değerlendir</strong><small>İnsan değerlendirmesi</small></div></li>
+    </ol>
 
-      <section id="studio-view" class="view active">
-        <div class="control-grid">
-          <label>Görev profili
-            <select id="profile">
-              <option value="concise">Özlü & Hızlı</option>
-              <option value="detailed">Detaylı & Açıklayıcı</option>
-              <option value="sft">Ham SFT</option>
-              <option value="rdpo">Yan Etki / R-DPO</option>
-            </select>
+    <section id="setup" class="panel setup-panel" aria-labelledby="setup-title">
+      <div class="section-header">
+        <div><span class="section-kicker">DENEY KURULUMU</span><h2 id="setup-title">Karşılaştırmayı oluşturun</h2><p>Altı gelişmiş modelden istediğiniz ikisini seçin.</p></div>
+        <span class="header-mark" aria-hidden="true">↗</span>
+      </div>
+      <form id="compare-form" autocomplete="off">
+        <div class="model-grid">
+          <label class="model-picker" for="model-a">
+            <span class="picker-top"><span class="model-badge a">A</span><span class="picker-label">BİRİNCİ MODEL</span><span class="picker-icon">◈</span></span>
+            <span class="picker-title">Model A</span>
+            <select id="model-a" required disabled><option value="">Modeller kontrol ediliyor…</option></select>
+            <span class="picker-help">IFD veya GP · GRPO, DPO, R-DPO</span>
           </label>
-          <label>Model A
-            <select id="model-a"></select>
+          <label class="model-picker" for="model-b">
+            <span class="picker-top"><span class="model-badge b">B</span><span class="picker-label">İKİNCİ MODEL</span><span class="picker-icon">◈</span></span>
+            <span class="picker-title">Model B</span>
+            <select id="model-b" required disabled><option value="">Modeller kontrol ediliyor…</option></select>
+            <span class="picker-help">Aynı modeli tekrar seçmek de mümkündür</span>
           </label>
-          <label>Model B
-            <select id="model-b"></select>
-          </label>
-          <button id="compare-btn" class="primary-btn">Tek tıkla karşılaştır</button>
         </div>
+        <div id="adapter-warning" class="notice warning" role="status" hidden></div>
+        <div class="prompt-heading"><label for="prompt">Görev veya soru</label><span>HER İKİ MODEL İÇİN AYNI GİRDİ</span></div>
+        <textarea id="prompt" maxlength="12000" required placeholder="Örneğin: Yapay zekâda tercih optimizasyonunu anlaşılır bir dille açıkla."></textarea>
+        <div class="prompt-foot"><span>Yanıtlar sırayla, tek GPU modeli üzerinde üretilir.</span><span><b id="char-count">0</b> / 12.000</span></div>
+        <div class="form-footer">
+          <div class="settings"><span><i></i> seed 42</span><span>maks. 512 token</span><span>sıcaklık 0,7</span></div>
+          <button id="compare-button" class="primary-button" type="submit" disabled>Karşılaştırmayı başlat <span aria-hidden="true">↗</span></button>
+        </div>
+      </form>
+    </section>
 
-        <div class="prompt-box">
-          <textarea id="prompt" placeholder="Akademik veya günlük görevinizi yazın…"></textarea>
-          <div class="prompt-meta"><span id="char-count">0 karakter</span><button id="send-btn">Gönder ↗</button></div>
-        </div>
+    <section id="results" class="results" aria-labelledby="results-title" hidden>
+      <div class="results-heading">
+        <div><span class="section-kicker">CANLI KARŞILAŞTIRMA</span><h2 id="results-title">Model yanıtları</h2><p id="run-status" role="status" aria-live="polite">Hazırlanıyor…</p></div>
+        <button id="reset-button" class="secondary-button" type="button">← Model seç</button>
+      </div>
+      <div class="prompt-summary"><span>GÖREV</span><p id="prompt-summary"></p></div>
+      <div id="run-error" class="notice error" role="alert" hidden></div>
+      <div class="response-grid">
+        <article class="response-card">
+          <div class="response-head"><div class="response-identity"><span class="model-badge a">A</span><div><small>BİRİNCİ MODEL</small><h3 id="label-a"></h3></div></div><span id="response-status-a" class="response-status">Bekliyor</span></div>
+          <div id="output-a" class="response-body" aria-live="off"><span class="placeholder">Yanıt bekleniyor…</span></div>
+        </article>
+        <article class="response-card">
+          <div class="response-head"><div class="response-identity"><span class="model-badge b">B</span><div><small>İKİNCİ MODEL</small><h3 id="label-b"></h3></div></div><span id="response-status-b" class="response-status">Bekliyor</span></div>
+          <div id="output-b" class="response-body" aria-live="off"><span class="placeholder">Yanıt bekleniyor…</span></div>
+        </article>
+      </div>
 
-        <div class="split-grid">
-          <article class="response-card">
-            <div class="card-head"><div><span class="dot cyan"></span><b id="label-a">Model A</b></div><span id="telemetry-a" class="telemetry">Beklemede</span></div>
-            <div id="output-a" class="response-output"><div class="empty-state">Model yanıtı burada akacak.</div></div>
-            <button class="vote-btn" data-side="A">Bu yanıtı seç</button>
-          </article>
-          <article class="response-card">
-            <div class="card-head"><div><span class="dot amber"></span><b id="label-b">Model B</b></div><span id="telemetry-b" class="telemetry">Beklemede</span></div>
-            <div id="output-b" class="response-output"><div class="empty-state">Karşılaştırma için gönderin.</div></div>
-            <button class="vote-btn" data-side="B">Bu yanıtı seç</button>
-          </article>
+      <section id="quantitative" class="panel analysis-panel" aria-labelledby="quantitative-title" hidden>
+        <div class="section-header"><div><span class="section-kicker">01 / ÖLÇÜM</span><h2 id="quantitative-title">Nicel karşılaştırma</h2><p>Bu ölçümler yalnızca bu iki üretim içindir; yanıt kalitesini tek başına göstermez.</p></div><span class="header-mark" aria-hidden="true">⌁</span></div>
+        <div class="metric-table-wrap">
+          <table class="metric-table">
+            <thead><tr><th>ÖLÇÜM</th><th id="metric-label-a">MODEL A</th><th id="metric-label-b">MODEL B</th></tr></thead>
+            <tbody id="metrics-body"></tbody>
+          </table>
         </div>
+        <div class="chart-grid">
+          <div class="chart-card"><h3>Yanıt uzunluğu <small>token</small></h3><div class="chart-container"><canvas id="length-chart" aria-label="Yanıt uzunluğu grafiği" role="img"></canvas></div></div>
+          <div class="chart-card"><h3>Üretim süresi <small>saniye</small></h3><div class="chart-container"><canvas id="time-chart" aria-label="Üretim süresi grafiği" role="img"></canvas></div></div>
+          <div class="chart-card"><h3>Üretim hızı <small>token / saniye</small></h3><div class="chart-container"><canvas id="speed-chart" aria-label="Üretim hızı grafiği" role="img"></canvas></div></div>
+        </div>
+        <p id="chart-warning" class="chart-warning" hidden>Grafik kütüphanesi yüklenemedi; ölçümler yukarıdaki tabloda gösteriliyor.</p>
+        <p class="method-note">Token sayısına üretilen EOS dâhildir. Süre yalnızca üretimi kapsar; model ve adaptör yükleme süresi hariçtir. Hız = token / üretim süresi. Ölçümler sistem yüküne göre değişebilir. EOS, doğal durmanın gözlenip gözlenmediğini belirtir.</p>
       </section>
 
-      <section id="research-view" class="view">
-        <div class="metric-grid">
-          <article><span>Canlı 4-bit VRAM</span><b id="metric-vram">—</b><small>RTX 4060 · 8 GB</small></article>
-          <article><span>Ön-hesaplı hakem</span><b id="metric-judge">4.600</b><small>Prometheus-2-7B</small></article>
-          <article><span>GP orta anlama süresi</span><b>71.4 dk</b><small>En hızlı SFT seçimi</small></article>
-          <article><span>D_KL GP-DPO</span><b>0.00140</b><small>no_robots · ortalama</small></article>
-        </div>
-        <div class="charts-grid">
-          <article class="chart-card"><h3>SFT verimliliği</h3><canvas id="chart-sft"></canvas></article>
-          <article class="chart-card"><h3>Doğal durma & yanıt uzunluğu</h3><canvas id="chart-eos"></canvas></article>
-          <article class="chart-card wide"><h3>Canlı adaptör D_KL sapması</h3><canvas id="chart-kl"></canvas></article>
-        </div>
-      </section>
-
-      <section id="preferences-view" class="view">
-        <div class="pref-layout">
-          <article class="pref-main">
-            <h2>İnsan Tercihi Çiftleri</h2>
-            <p>Split-View yanıtlarını oylayarak oturum içi <code>{"prompt","chosen","rejected"}</code> kayıtları oluşturun.</p>
-            <div id="preference-list" class="preference-list"><div class="empty-state">Henüz oylama yapılmadı.</div></div>
-          </article>
-          <aside class="pref-side">
-            <div class="count-card"><span>Toplam tercih</span><strong id="preference-count">0</strong></div>
-            <button id="download-jsonl" class="primary-btn">JSONL indir</button>
-            <button id="download-md" class="secondary-btn">Markdown raporu</button>
-          </aside>
+      <section id="qualitative" class="panel analysis-panel" aria-labelledby="qualitative-title" hidden>
+        <div class="section-header"><div><span class="section-kicker">02 / İNSAN DEĞERLENDİRMESİ</span><h2 id="qualitative-title">Nitel karşılaştırma</h2><p>Yanıtları inceleyin ve her ölçütü iki model için 1–5 arasında puanlayın.</p></div><span class="human-tag">İNSAN PUANI</span></div>
+        <div class="rubric-intro"><strong>Bir rubrik, iki yanıt.</strong> 1 = çok zayıf · 2 = zayıf · 3 = yeterli · 4 = iyi · 5 = çok iyi. Puanlar sizin değerlendirmenizdir; otomatik hakem veya nesnel doğruluk ölçümü değildir.</div>
+        <form id="rubric-form">
+          <div id="rubric-rows" class="rubric-rows"></div>
+          <div class="rubric-footer"><p>Doğruluğu gerektiğinde bağımsız kaynaklarla kontrol edin. Eşit ağırlıklı ortalamalar yalnızca bu değerlendirmeyi özetler.</p><button class="primary-button" type="submit">Puanları hesapla <span aria-hidden="true">↗</span></button></div>
+        </form>
+        <div id="score-result" class="score-result" aria-live="polite" hidden>
+          <div><span>MODEL A ORTALAMASI</span><strong id="score-a"></strong></div>
+          <div><span>MODEL B ORTALAMASI</span><strong id="score-b"></strong></div>
+          <p id="score-summary"></p>
         </div>
       </section>
-    </main>
-  </div>
-  <div id="toast" class="toast"></div>
-  <script src="/static/app.js"></script>
+      <div id="finish" class="finish" hidden><div><strong>Karşılaştırma tamamlandı.</strong><p>Yeni bir deney için model seçimine dönebilirsiniz.</p></div><button id="finish-button" type="button" class="primary-button">Model seç <span aria-hidden="true">↗</span></button></div>
+    </section>
+    <footer><span>AlignStudio <b>·</b> Akademik karşılaştırma laboratuvarı</span><span>Yanıtlar ve puanlar kaydedilmez.</span></footer>
+  </main>
 </body>
 </html>

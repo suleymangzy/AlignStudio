@@ -1,214 +1,305 @@
-const state = { benchmark: null, outputs: { A: "", B: "" }, models: { A: "", B: "" }, completed: { A: false, B: false }, comparison: null, charts: {} };
+"use strict";
 
-async function api(path, options) {
-  const res = await fetch(path, options);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+const $ = id => document.getElementById(id);
+const state = {
+  models: { A: "", B: "" },
+  outputs: { A: "", B: "" },
+  metrics: { A: null, B: null },
+  charts: [],
+  controller: null,
+};
+const rubric = [
+  { key: "relevance", name: "Göreve uygunluk", description: "Yanıt, istenen göreve ne ölçüde odaklanıyor?" },
+  { key: "accuracy", name: "Doğruluk ve tutarlılık", description: "İddialar güvenilir ve kendi içinde tutarlı mı? Gerektiğinde doğrulayın." },
+  { key: "coverage", name: "Kapsam ve yeterlilik", description: "Sorunun önemli yönleri yeterince ele alınıyor mu?" },
+  { key: "clarity", name: "Açıklık ve düzen", description: "Yanıt anlaşılır, düzenli ve takip edilebilir mi?" },
+];
+
+function modelLabel(name) {
+  return name.replace("Model_", "").replace("RDPO", "R-DPO").replace("-", " · ");
 }
 
-function toast(message) {
-  const el = document.getElementById("toast");
-  el.textContent = message;
-  el.classList.add("show");
-  setTimeout(() => el.classList.remove("show"), 2400);
-}
-
-function switchView(name) {
-  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
-  document.getElementById(`${name}-view`).classList.add("active");
-  document.querySelectorAll(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.view === name));
-  const titles = { studio: "Canlı Deney Laboratuvarı", research: "Araştırma Paneli", preferences: "Tercihler & DPO" };
-  document.getElementById("view-title").textContent = titles[name];
-  if (name === "research") renderCharts();
-  if (name === "preferences") refreshPreferences();
-}
-
-document.querySelectorAll(".nav-item").forEach(button => button.addEventListener("click", () => switchView(button.dataset.view)));
-
-document.getElementById("theme-toggle").addEventListener("click", () => {
-  document.body.classList.toggle("dark");
-  localStorage.setItem("align-theme", document.body.classList.contains("dark") ? "dark" : "light");
-});
-if (localStorage.getItem("align-theme") === "dark") document.body.classList.add("dark");
-
-async function init() {
-  try {
-    const [status, benchmark] = await Promise.all([api("/api/status"), api("/api/benchmark")]);
-    state.benchmark = benchmark;
-    document.getElementById("metric-judge").textContent = benchmark.judge_precomputed.toLocaleString("tr-TR");
-    document.getElementById("metric-vram").textContent = `${benchmark.live_vram_gb.toFixed(2)} GB`;
-    const gpu = document.getElementById("gpu-status");
-    gpu.textContent = status.cuda ? "CUDA hazır" : "CPU modu";
-    document.getElementById("gpu-bar").style.width = `${Math.min(status.vram_reserved_gb / 8 * 100, 100)}%`;
-
-    const all = Object.keys(status.adapters);
-    for (const id of ["model-a", "model-b"]) {
-      const select = document.getElementById(id);
-      all.forEach(name => {
-        const option = new Option(name.replace("Model_", "") + (status.adapters[name] ? "" : " — bulunamadı"), name);
-        option.disabled = !status.adapters[name];
-        select.add(option);
-      });
-    }
-    if (status.adapters["Model_SFT-GP-Strat1k"]) document.getElementById("model-a").value = "Model_SFT-GP-Strat1k";
-    if (status.adapters["Model_GP-DPO"]) document.getElementById("model-b").value = "Model_GP-DPO";
-    document.getElementById("label-a").textContent = document.getElementById("model-a").value;
-    document.getElementById("label-b").textContent = document.getElementById("model-b").value;
-  } catch (err) {
-    toast("Sunucu durumu alınamadı");
+function setStep(step) {
+  for (const name of ["setup", "measure", "evaluate"]) {
+    $(`step-${name}`).classList.toggle("active", name === step);
   }
 }
 
-function setStreaming(side, text) {
-  state.outputs[side] = text;
-  const el = document.getElementById(`output-${side.toLowerCase()}`);
-  el.textContent = text || "Yanıt üretiliyor…";
-  el.scrollTop = el.scrollHeight;
+function showError(message) {
+  $("run-error").textContent = message;
+  $("run-error").hidden = false;
+  $("run-status").textContent = "Karşılaştırma tamamlanamadı. Model seçimine dönerek yeniden deneyin.";
 }
 
-async function streamCompare() {
-  const prompt = document.getElementById("prompt").value.trim();
-  if (!prompt) return toast("Bir görev veya soru girin.");
-  const modelA = document.getElementById("model-a").value;
-  const modelB = document.getElementById("model-b").value;
-  state.models = { A: modelA, B: modelB };
-  state.comparison = { prompt, profile: document.getElementById("profile").value };
-  state.completed = { A: false, B: false };
-  document.querySelectorAll(".vote-btn").forEach(button => button.classList.remove("selected"));
-  document.getElementById("label-a").textContent = modelA;
-  document.getElementById("label-b").textContent = modelB;
-  state.outputs = { A: "", B: "" };
-  setStreaming("A", "");
-  setStreaming("B", "");
-  document.getElementById("send-btn").disabled = true;
-  document.getElementById("compare-btn").disabled = true;
+function initializeRubric() {
+  const rows = $("rubric-rows");
+  rows.replaceChildren();
+  for (const criterion of rubric) {
+    const row = document.createElement("div");
+    row.className = "rubric-row";
+    const description = document.createElement("div");
+    const name = document.createElement("strong");
+    const help = document.createElement("small");
+    name.textContent = criterion.name;
+    help.textContent = criterion.description;
+    description.append(name, help);
+    row.append(description);
+    for (const side of ["A", "B"]) {
+      const label = document.createElement("label");
+      label.textContent = `MODEL ${side}`;
+      const select = document.createElement("select");
+      select.name = `${criterion.key}-${side}`;
+      select.required = true;
+      select.setAttribute("aria-label", `${criterion.name}, Model ${side}`);
+      select.add(new Option("Puan seçin", ""));
+      for (let score = 1; score <= 5; score++) select.add(new Option(`${score} / 5`, String(score)));
+      label.append(select);
+      row.append(label);
+    }
+    rows.append(row);
+  }
+}
 
+async function loadStatus() {
   try {
-  const res = await fetch("/api/compare", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      prompt, model_a: modelA, model_b: modelB,
-      profile: state.comparison.profile,
-      max_new_tokens: 512, temperature: 0.7, seed: 42
-    })
-  });
-  if (!res.ok || !res.body) throw new Error(`Sunucu hatası: HTTP ${res.status}`);
-  const reader = res.body.getReader();
+    const response = await fetch("/api/status", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const status = await response.json();
+    $("status-dot").className = `status-dot ${status.cuda ? "ready" : "unavailable"}`;
+    $("system-status").textContent = status.cuda ? "CUDA hazır" : "CUDA bulunamadı";
+    const entries = Object.entries(status.adapters);
+    const available = entries.filter(([, found]) => found);
+    const missing = entries.filter(([, found]) => !found);
+    for (const side of ["a", "b"]) {
+      const select = $(`model-${side}`);
+      select.replaceChildren();
+      for (const [name, found] of entries) {
+        const option = new Option(`${modelLabel(name)}${found ? "" : " — bulunamadı"}`, name);
+        option.disabled = !found;
+        select.add(option);
+      }
+      select.disabled = !available.length || !status.cuda;
+    }
+    if (status.adapters["Model_IFD-DPO"]) $("model-a").value = "Model_IFD-DPO";
+    if (status.adapters["Model_GP-DPO"]) $("model-b").value = "Model_GP-DPO";
+    $("compare-button").disabled = !available.length || !status.cuda;
+    if (!status.cuda || missing.length) {
+      const warnings = [];
+      if (!status.cuda) warnings.push("CUDA destekli GPU bulunamadı; 4-bit model çalıştırılamaz.");
+      if (missing.length) warnings.push(`Bulunamayan adaptörler: ${missing.map(([name]) => modelLabel(name)).join(", ")}.`);
+      $("adapter-warning").textContent = warnings.join(" ");
+      $("adapter-warning").hidden = false;
+    }
+  } catch (error) {
+    $("status-dot").className = "status-dot unavailable";
+    $("system-status").textContent = "Sunucuya ulaşılamıyor";
+    $("adapter-warning").textContent = `Model durumu alınamadı: ${error.message}`;
+    $("adapter-warning").hidden = false;
+  }
+}
+
+function reset() {
+  if (state.controller) state.controller.abort();
+  state.controller = null;
+  state.models = { A: "", B: "" };
+  state.outputs = { A: "", B: "" };
+  state.metrics = { A: null, B: null };
+  for (const chart of state.charts) chart.destroy();
+  state.charts = [];
+  $("compare-form").reset();
+  $("rubric-form").reset();
+  $("char-count").textContent = "0";
+  $("prompt-summary").textContent = "";
+  $("output-a").textContent = "";
+  $("output-b").textContent = "";
+  for (const id of ["label-a", "label-b", "metric-label-a", "metric-label-b", "metrics-body", "score-a", "score-b", "score-summary", "run-status"]) {
+    $(id).textContent = "";
+  }
+  $("run-error").textContent = "";
+  $("run-error").hidden = true;
+  $("quantitative").hidden = true;
+  $("qualitative").hidden = true;
+  $("score-result").hidden = true;
+  $("finish").hidden = true;
+  $("results").hidden = true;
+  $("setup").hidden = false;
+  setStep("setup");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function resetResults(prompt, modelA, modelB) {
+  state.models = { A: modelA, B: modelB };
+  state.outputs = { A: "", B: "" };
+  state.metrics = { A: null, B: null };
+  $("prompt-summary").textContent = prompt;
+  for (const side of ["A", "B"]) {
+    const lower = side.toLowerCase();
+    $(`label-${lower}`).textContent = modelLabel(state.models[side]);
+    $(`metric-label-${lower}`).textContent = `MODEL ${side} · ${modelLabel(state.models[side])}`;
+    $(`output-${lower}`).textContent = "Yanıt bekleniyor…";
+    $(`response-status-${lower}`).textContent = "Bekliyor";
+    $(`response-status-${lower}`).className = "response-status";
+  }
+  $("run-error").hidden = true;
+  $("quantitative").hidden = true;
+  $("qualitative").hidden = true;
+  $("score-result").hidden = true;
+  $("finish").hidden = true;
+  $("run-status").textContent = "Modeller sırayla hazırlanıyor. İlk yükleme birkaç dakika sürebilir.";
+  $("setup").hidden = true;
+  $("results").hidden = false;
+  setStep("measure");
+}
+
+function handleEvent(payload) {
+  const side = payload.side;
+  const lower = side?.toLowerCase();
+  if (payload.type === "side") {
+    $(`response-status-${lower}`).textContent = "Üretiliyor…";
+    $("run-status").textContent = `Model ${side} · ${modelLabel(state.models[side])} yanıt üretiyor.`;
+  } else if (payload.type === "token") {
+    state.outputs[side] += payload.text;
+    const output = $(`output-${lower}`);
+    output.textContent = state.outputs[side];
+    output.scrollTop = output.scrollHeight;
+  } else if (payload.type === "done") {
+    state.metrics[side] = payload;
+    $(`response-status-${lower}`).textContent = payload.eos ? "EOS ile tamamlandı" : "Token sınırına ulaştı";
+    $(`response-status-${lower}`).classList.add("done");
+    if (!state.outputs[side]) $(`output-${lower}`).textContent = "Görünür yanıt üretilmedi.";
+  } else if (payload.type === "error") {
+    if (lower) $(`response-status-${lower}`).textContent = "Hata";
+    throw new Error(payload.message);
+  }
+}
+
+async function readEvents(response, controller) {
+  if (!response.ok || !response.body) throw new Error(`Sunucu isteği reddetti (HTTP ${response.status}).`);
+  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   while (true) {
     const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop();
-    for (const part of parts) {
-      if (!part.startsWith("data: ")) continue;
-      const payload = JSON.parse(part.slice(6));
-      if (payload.type === "side") {
-        document.getElementById(`telemetry-${payload.side.toLowerCase()}`).textContent = payload.model;
-      } else if (payload.type === "token" && payload.side) {
-        setStreaming(payload.side, state.outputs[payload.side] + payload.text);
-      } else if (payload.type === "done" && payload.side) {
-        state.completed[payload.side] = true;
-        const eos = payload.eos ? "EOS ✓" : "uzunluk sınırı";
-        const kl = payload.kl_mean == null ? "" : ` · D_KL ${payload.kl_mean.toExponential(3)}`;
-        document.getElementById(`telemetry-${payload.side.toLowerCase()}`).textContent = `${eos} · ${payload.tokens} token${kl}`;
-        if (payload.kl_error) toast(`KL hesaplanamadı: ${payload.kl_error}`);
-      } else if (payload.type === "error") {
-        const side = payload.side || "A";
-        document.getElementById(`output-${side.toLowerCase()}`).textContent = `Durum: ${payload.message}`;
-        toast(payload.message);
-      }
+    if (controller.signal.aborted) return;
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, "\n");
+    const messages = buffer.split("\n\n");
+    buffer = messages.pop();
+    for (const message of messages) {
+      const data = message.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+      if (data) handleEvent(JSON.parse(data));
     }
+    if (done) break;
   }
-  } catch (err) {
-    toast(`Karşılaştırma başarısız: ${err.message}`);
-  } finally {
-  document.getElementById("send-btn").disabled = false;
-  document.getElementById("compare-btn").disabled = false;
-  }
+  if (!state.metrics.A || !state.metrics.B) throw new Error("Yanıt akışı tamamlanmadan sona erdi.");
 }
 
-document.getElementById("send-btn").addEventListener("click", streamCompare);
-document.getElementById("compare-btn").addEventListener("click", streamCompare);
-document.getElementById("prompt").addEventListener("input", e => document.getElementById("char-count").textContent = `${e.target.value.length} karakter`);
+function formatNumber(value, digits = 2) {
+  return value == null ? "—" : new Intl.NumberFormat("tr-TR", { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value);
+}
 
-document.querySelectorAll(".vote-btn").forEach(button => button.addEventListener("click", async () => {
-  if (!state.comparison || !state.completed.A || !state.completed.B || !state.outputs.A.trim() || !state.outputs.B.trim()) return toast("Önce iki yanıtın da tamamlanmasını bekleyin.");
-  const side = button.dataset.side;
-  const chosen = state.outputs[side];
-  const rejected = state.outputs[side === "A" ? "B" : "A"];
-  const res = await fetch("/api/preferences", {
-    method: "POST", headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({
-      prompt: state.comparison.prompt, chosen, rejected,
-      model_a: state.models.A, model_b: state.models.B,
-      profile: state.comparison.profile
-    })
-  });
-  const data = await res.json();
-  document.querySelectorAll(".vote-btn").forEach(b => b.classList.remove("selected"));
-  button.classList.add("selected");
-  toast(`Tercih kaydedildi · ${data.count}`);
-  refreshPreferences();
-}));
-
-async function refreshPreferences() {
-  const data = await api("/api/preferences");
-  document.getElementById("preference-count").textContent = data.count;
-  const list = document.getElementById("preference-list");
-  if (!data.count) {
-    list.innerHTML = '<div class="empty-state">Henüz oylama yapılmadı.</div>';
+function renderMetrics() {
+  const rows = [
+    ["Üretilen token", side => String(state.metrics[side].tokens)],
+    ["Yanıt uzunluğu (karakter)", side => String(Array.from(state.outputs[side]).length)],
+    ["Üretim süresi", side => `${formatNumber(state.metrics[side].seconds)} sn`],
+    ["Üretim hızı", side => state.metrics[side].tokens_per_second == null ? "—" : `${formatNumber(state.metrics[side].tokens_per_second)} token/sn`],
+    ["Durma nedeni", side => state.metrics[side].eos ? "EOS" : "Token sınırı"],
+  ];
+  const body = $("metrics-body");
+  body.replaceChildren();
+  for (const [label, value] of rows) {
+    const row = document.createElement("tr");
+    for (const text of [label, value("A"), value("B")]) {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  $("quantitative").hidden = false;
+  if (typeof Chart === "undefined") {
+    $("chart-warning").hidden = false;
     return;
   }
-  list.innerHTML = data.items.slice().reverse().map((item, i) => `
-    <details class="pref-item" ${i === 0 ? "open" : ""}>
-      <summary>${item.model_a || "Model"} / ${item.model_b || "Model"} · Tercih kaydı</summary>
-      <p><b>Prompt</b><br>${escapeHtml(item.prompt)}</p>
-      <p><b>Chosen</b><br>${escapeHtml(item.chosen)}</p>
-      <p><b>Rejected</b><br>${escapeHtml(item.rejected)}</p>
-    </details>`).join("");
-}
-function escapeHtml(value) { const div = document.createElement("div"); div.textContent = value; return div.innerHTML; }
-
-function download(url) { window.location.href = url; }
-document.getElementById("download-jsonl").addEventListener("click", () => download("/api/preferences/export/jsonl"));
-document.getElementById("download-md").addEventListener("click", () => download("/api/preferences/export/markdown"));
-document.getElementById("export-session").addEventListener("click", () => download("/api/preferences/export/markdown"));
-
-function chartDefaults() {
-  Chart.defaults.font.family = "Inter";
-  Chart.defaults.color = getComputedStyle(document.body).getPropertyValue("--muted");
-  return { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: getComputedStyle(document.body).getPropertyValue("--text") } } } };
+  $("chart-warning").hidden = true;
+  for (const chart of state.charts) chart.destroy();
+  state.charts = [];
+  for (const [id, key] of [["length-chart", "tokens"], ["time-chart", "seconds"], ["speed-chart", "tokens_per_second"]]) {
+    state.charts.push(new Chart($(id), {
+      type: "bar",
+      data: {
+        labels: ["Model A", "Model B"],
+        datasets: [{ data: [state.metrics.A[key], state.metrics.B[key]], backgroundColor: ["#6c7ae3", "#42a79b"], borderRadius: 5, maxBarThickness: 45 }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true, grid: { color: "#edf0f5" } }, x: { grid: { display: false } } },
+      },
+    }));
+  }
 }
 
-function renderCharts() {
-  if (!state.benchmark) return;
-  const sft = state.benchmark.sft_ablation;
-  const generations = state.benchmark.generations;
-  const configs = [
-    ["chart-sft", "bar", {
-      labels: sft.map(x => x.model.replace("Model_", "")),
-      datasets: [{ label: "Eğitim süresi (dk)", data: sft.map(x => x.seconds / 60), backgroundColor: "#6d75ef" }]
-    }],
-    ["chart-eos", "bar", {
-      labels: generations.map(x => x.model.replace("Model_", "")),
-      datasets: [
-        { label: "Tamamlanma oranı", data: generations.map(x => x.finished_frac), backgroundColor: "#35b8aa" },
-        { label: "Ortalama token / 512", data: generations.map(x => x.tokens_mean / 512), backgroundColor: "#e9a23b" }
-      ]
-    }],
-    ["chart-kl", "line", {
-      labels: generations.filter(x => x.kl_mean).map(x => x.model.replace("Model_", "")),
-      datasets: [{ label: "Mean D_KL", data: generations.filter(x => x.kl_mean).map(x => x.kl_mean), borderColor: "#7d86ff", backgroundColor: "rgba(125,134,255,.12)", fill: true, tension: .35 }]
-    }]
-  ];
-  configs.forEach(([id, type, data]) => {
-    if (state.charts[id]) state.charts[id].destroy();
-    state.charts[id] = new Chart(document.getElementById(id), { type, data, options: chartDefaults() });
-  });
-}
+$("compare-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const prompt = $("prompt").value.trim();
+  if (!prompt) {
+    $("prompt").setCustomValidity("Lütfen bir görev veya soru girin.");
+    $("prompt").reportValidity();
+    return;
+  }
+  const modelA = $("model-a").value;
+  const modelB = $("model-b").value;
+  const controller = new AbortController();
+  state.controller = controller;
+  resetResults(prompt, modelA, modelB);
+  try {
+    const response = await fetch("/api/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, model_a: modelA, model_b: modelB }),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    await readEvents(response, controller);
+    if (controller.signal.aborted) return;
+    $("run-status").textContent = "İki yanıt tamamlandı. Nicel sonuçları inceleyip nitel değerlendirmeye geçebilirsiniz.";
+    renderMetrics();
+    $("qualitative").hidden = false;
+    setStep("evaluate");
+  } catch (error) {
+    if (!controller.signal.aborted) showError(error.message);
+  } finally {
+    if (state.controller === controller) state.controller = null;
+  }
+});
 
-init();
+$("rubric-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const averages = {};
+  for (const side of ["A", "B"]) {
+    const scores = rubric.map(criterion => Number(form.get(`${criterion.key}-${side}`)));
+    if (scores.some(score => !Number.isInteger(score) || score < 1 || score > 5)) return;
+    averages[side] = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+    $(`score-${side.toLowerCase()}`).textContent = `${formatNumber(averages[side])} / 5`;
+  }
+  const diff = averages.A - averages.B;
+  $("score-summary").textContent = diff === 0
+    ? "Bu değerlendirmede modellerin eşit ağırlıklı ortalamaları eşit."
+    : `Bu değerlendirmede Model ${diff > 0 ? "A" : "B"} daha yüksek ortalama aldı. Bu sonuç kişisel rubrik puanlarına dayanır.`;
+  $("score-result").hidden = false;
+  $("finish").hidden = false;
+});
+
+$("prompt").addEventListener("input", event => {
+  event.target.setCustomValidity("");
+  $("char-count").textContent = event.target.value.length.toLocaleString("tr-TR");
+});
+$("reset-button").addEventListener("click", reset);
+$("finish-button").addEventListener("click", reset);
+$("chart-lib").addEventListener("load", () => {
+  if (state.metrics.A && state.metrics.B && !state.charts.length) renderMetrics();
+});
+initializeRubric();
+loadStatus();

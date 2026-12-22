@@ -1,31 +1,58 @@
 # AlignStudio
 
-AlignStudio, tez çalışmasının Qwen2.5-3B tabanlı canlı karşılaştırma laboratuvarıdır.
+AlignStudio, Qwen2.5-3B tabanlı altı gelişmiş hizalama adaptörünü tek sayfada
+karşılaştıran yerel bir deney arayüzüdür. IFD ve GP varyantlarındaki GRPO, DPO
+ve R-DPO modellerinden herhangi ikisi, aynı model iki kez dâhil, seçilebilir.
 
-## Kurulum
+## Çalıştırma
+
+Python 3.11 ortamında CUDA uyumlu PyTorch, 4-bit `bitsandbytes` ve diğer
+bağımlılıkları kurun; Qwen/Qwen2.5-3B önceden yerel Hugging Face önbelleğinde
+bulunmalıdır:
 
 ```powershell
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe app.py
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
 ```
 
-Uygulama `http://127.0.0.1:8000` adresinde açılır.
+Tarayıcıda `http://127.0.0.1:8000` adresini açın. IDE'de `app.py` çalıştırılıp
+aynı işlem durdurularak sunucu kapatılabilir. Model dosyaları indirilmez;
+grafikler için Chart.js ve yazı tipleri CDN'den yüklenir. Chart.js kullanılamazsa
+ölçümler tabloda görüntülenmeye devam eder.
 
-## Mimari
+Adaptörler sırasıyla `checkpoints` ve komşu
+`gp-sft-alignment\outputs\checkpoints` altında aranır. `alignment` ve
+`alingment` alt klasörleri desteklenir; komşu projenin `gp-sft-alingment`
+yazımı da kabul edilir. Eksik adaptörler seçilemez ve açıkça gösterilir.
+Uygulama yalnızca seçilen gelişmiş adaptörleri yükler; SFT adaptörü veya
+ayrı bir hakem modeli gerektirmez.
 
-- Tek 4-bit NF4 Qwen2.5-3B modeli bellekte tutulur.
-- PEFT LoRA adaptörleri `set_adapter()` ile değiştirilir.
-- Tüm `from_pretrained` çağrıları `local_files_only=True` kullanır.
-- Adaptörler `./checkpoints` ve `../gp-sft-alignment/outputs/checkpoints` altından otomatik bulunur.
-- `seed=42`, maksimum yeni token 512'dedir.
-- Karşılaştırma tek model üzerinde sırayla çalışır; canlı KL, üretilen token bağlamlarında ilgili IFD veya GP SFT adaptörüne göre hesaplanır.
-- Araştırma verileri mevcut tez çıktılarından alınmıştır; canlı hakem takası yapılmaz.
+## Deney akışı
 
-## DPO tercih dışa aktarımı
+1. İki modeli seçin, aynı görevi girin ve karşılaştırmayı başlatın.
+2. Yanıtlar tek 4-bit NF4 taban model üzerinde sırayla akarken görüntülenir.
+3. Token sayısı, karakter sayısı, üretim süresi, token/s hızı ve EOS durumu
+   ölçülür. Grafikler sadece mevcut deneye aittir.
+4. Yanıtları görev uygunluğu, doğruluk ve tutarlılık, kapsam, açıklık ve düzen
+   açısından **kendiniz** 1–5 puanlayın. Her model için eşit ağırlıklı ortalama
+   hesaplanır. Doğruluk iddialarını gerektiğinde bağımsız kaynaklarla kontrol
+   edin; bu puanlar otomatik hakem sonucu veya nesnel kalite garantisi değildir.
+5. **Model seç** düğmesi geçici içeriği temizler ve başlangıca döner.
 
-Split-View yanıtlarından birini seçin. Oturum tercihleri `/api/preferences/export/jsonl` üzerinden
-`{"prompt","chosen","rejected"}` JSONL, Markdown raporu ise `/api/preferences/export/markdown` üzerinden indirilebilir.
+İstem, yanıt, ölçüm ve puanlar dosyaya, veritabanına veya tarayıcı depolamasına
+kaydedilmez; sunucu yeniden başlatıldığında veya sayfa kapatıldığında sonuçlar
+korunmaz. Önceki sürümlerin oluşturmuş olabileceği dosyalar otomatik silinmez.
+Uygulama kritik kararlar için bağımsız uzman değerlendirmesinin yerine geçmez.
 
-## Etik kapsam
+## Ölçüm ve tekrarlanabilirlik
 
-Canlı model bilgilendirici ve karar desteklidir; kritik alanlarda profesyonel kontrol gerektirir.
+- Her iki üretimde `seed=42`, sıcaklık `0.7`, `top_p=0.9` ve en fazla 512 yeni
+  token kullanılır. İstemler eğitimdeki `### Instruction` / `### Response`
+  biçimine sarılır. Aynı seed farklı donanım ve yazılım sürümlerinde bit düzeyinde
+  aynı sonucu garanti etmez.
+- Token sayısına üretilen EOS dâhildir. Süre, modelin üretim çağrısını kapsar;
+  ilk modelin ve adaptörlerin yükleme süresini kapsamaz. Hız token/saniyedir.
+  EOS görülmezse üretim token sınırında bitmiş olarak gösterilir.
+- Süre ve hız sistem yüküne göre değişir; tek bir örnek, yöntemlerin genel kalite
+  veya performans farkını kanıtlamaz. Başvuru yanıtı veya doğrulanmış hakem
+  olmadan otomatik doğruluk puanı ya da SFT referanslı KL raporlanmaz.
