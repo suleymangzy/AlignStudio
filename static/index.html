@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AlignStudio — Akademik Hizalama Asistanı</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">A</div>
+        <div><strong>AlignStudio</strong><span>Academic Lab</span></div>
+      </div>
+      <nav>
+        <button class="nav-item active" data-view="studio"><span>◫</span>Canlı Laboratuvar</button>
+        <button class="nav-item" data-view="research"><span>⌁</span>Araştırma Paneli</button>
+        <button class="nav-item" data-view="preferences"><span>◎</span>Tercihler & DPO</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div class="gpu-row"><span>GPU durumu</span><b id="gpu-status">Kontrol ediliyor</b></div>
+        <div class="gpu-bar"><i id="gpu-bar"></i></div>
+        <button id="theme-toggle" class="theme-toggle">◐ Temayı değiştir</button>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div>
+          <span class="eyebrow">Qwen2.5-3B · Yerel Çıkarım</span>
+          <h1 id="view-title">Canlı Deney Laboratuvarı</h1>
+        </div>
+        <div class="top-actions">
+          <span class="seed-chip">SEED <b>42</b></span>
+          <button id="export-session" class="icon-btn">Raporu dışa aktar</button>
+        </div>
+      </header>
+
+      <section id="studio-view" class="view active">
+        <div class="control-grid">
+          <label>Görev profili
+            <select id="profile">
+              <option value="concise">Özlü & Hızlı</option>
+              <option value="detailed">Detaylı & Açıklayıcı</option>
+              <option value="sft">Ham SFT</option>
+              <option value="rdpo">Yan Etki / R-DPO</option>
+            </select>
+          </label>
+          <label>Model A
+            <select id="model-a"></select>
+          </label>
+          <label>Model B
+            <select id="model-b"></select>
+          </label>
+          <button id="compare-btn" class="primary-btn">Tek tıkla karşılaştır</button>
+        </div>
+
+        <div class="prompt-box">
+          <textarea id="prompt" placeholder="Akademik veya günlük görevinizi yazın…"></textarea>
+          <div class="prompt-meta"><span id="char-count">0 karakter</span><button id="send-btn">Gönder ↗</button></div>
+        </div>
+
+        <div class="split-grid">
+          <article class="response-card">
+            <div class="card-head"><div><span class="dot cyan"></span><b id="label-a">Model A</b></div><span id="telemetry-a" class="telemetry">Beklemede</span></div>
+            <div id="output-a" class="response-output"><div class="empty-state">Model yanıtı burada akacak.</div></div>
+            <button class="vote-btn" data-side="A">Bu yanıtı seç</button>
+          </article>
+          <article class="response-card">
+            <div class="card-head"><div><span class="dot amber"></span><b id="label-b">Model B</b></div><span id="telemetry-b" class="telemetry">Beklemede</span></div>
+            <div id="output-b" class="response-output"><div class="empty-state">Karşılaştırma için gönderin.</div></div>
+            <button class="vote-btn" data-side="B">Bu yanıtı seç</button>
+          </article>
+        </div>
+      </section>
+
+      <section id="research-view" class="view">
+        <div class="metric-grid">
+          <article><span>Canlı 4-bit VRAM</span><b id="metric-vram">—</b><small>RTX 4060 · 8 GB</small></article>
+          <article><span>Ön-hesaplı hakem</span><b id="metric-judge">4.600</b><small>Prometheus-2-7B</small></article>
+          <article><span>GP orta anlama süresi</span><b>71.4 dk</b><small>En hızlı SFT seçimi</small></article>
+          <article><span>D_KL GP-DPO</span><b>0.00140</b><small>no_robots · ortalama</small></article>
+        </div>
+        <div class="charts-grid">
+          <article class="chart-card"><h3>SFT verimliliği</h3><canvas id="chart-sft"></canvas></article>
+          <article class="chart-card"><h3>Doğal durma & yanıt uzunluğu</h3><canvas id="chart-eos"></canvas></article>
+          <article class="chart-card wide"><h3>Canlı adaptör D_KL sapması</h3><canvas id="chart-kl"></canvas></article>
+        </div>
+      </section>
+
+      <section id="preferences-view" class="view">
+        <div class="pref-layout">
+          <article class="pref-main">
+            <h2>İnsan Tercihi Çiftleri</h2>
+            <p>Split-View yanıtlarını oylayarak oturum içi <code>{"prompt","chosen","rejected"}</code> kayıtları oluşturun.</p>
+            <div id="preference-list" class="preference-list"><div class="empty-state">Henüz oylama yapılmadı.</div></div>
+          </article>
+          <aside class="pref-side">
+            <div class="count-card"><span>Toplam tercih</span><strong id="preference-count">0</strong></div>
+            <button id="download-jsonl" class="primary-btn">JSONL indir</button>
+            <button id="download-md" class="secondary-btn">Markdown raporu</button>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
